@@ -150,6 +150,9 @@ class EventRSVP(models.Model):
     check_in_time = models.DateTimeField(null=True, blank=True)
     # The member chose to share their name with the business at check-in.
     share_name = models.BooleanField(default=False)
+    # "I showed up" adds an activity (time only); Undo removes it.
+    check_in_activity = models.ForeignKey('activities.Activity', on_delete=models.SET_NULL, null=True, blank=True,
+                                          related_name='+')
 
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)

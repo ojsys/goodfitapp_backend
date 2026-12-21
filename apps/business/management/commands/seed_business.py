@@ -1,6 +1,6 @@
 """
 Development data for the business portal, from the 07-Business-Portal
-screens: Lumen Yoga Studio (verified, Partner plan) with four featured
+screens: Lumen Yoga Studio (verified, Partner Pro) with four featured
 events (live, in review, draft, ended) and real-looking counts, and the
 GoodCo house account (runs GoodCo Bike Club) with three suggested rides,
 a community ride using the club's name and a pending team invite.
@@ -21,6 +21,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from apps.business.launch import clear_of_launch
 from apps.events.models import Event, EventRSVP
 from apps.social.models import Club, ClubMembership, ClubTeamLog, RideSuggestion
 from apps.users.age_gate import encrypt_birthday
@@ -79,15 +80,15 @@ class Command(BaseCommand):
             owner.save()
         lumen, _ = BusinessAccount.objects.update_or_create(name='Lumen Yoga Studio', defaults=dict(
             category='yoga', address='88 DeKalb Ave, Brooklyn, NY', website='@lumenyogabk',
-            work_email=f'lumen@{DOMAIN}', status='verified', verified_at=now, plan='partner', plan_status='active',
+            work_email=f'lumen@{DOMAIN}', status='verified', verified_at=now, plan='pro', plan_status='active',
             plan_renews_at=now + dt.timedelta(days=6), agreed_at=now))
         BusinessMember.objects.get_or_create(account=lumen, user=owner, defaults={'role': 'owner'})
         Event.objects.filter(placement__account=lumen).delete()
 
         def featured(title, days, hour, minute, place, status, package='partner', desc='', hoods=None, ints=None,
                      run_days=7):
-            start = (now + dt.timedelta(days=days)).astimezone(tz).replace(hour=hour, minute=minute, second=0,
-                                                                          microsecond=0)
+            start = clear_of_launch((now + dt.timedelta(days=days)).astimezone(tz).replace(
+                hour=hour, minute=minute, second=0, microsecond=0))
             e = Event.objects.create(
                 title=title, description=desc, host=owner, host_name=lumen.name, vibe='Chill', kind='featured',
                 start_time=start, location_name=place, location_address=place, activity_type='class',

@@ -175,7 +175,7 @@ class Command(BaseCommand):
             (0, 18, 30, 'Track Night 5K', 'run', 'anyone', 'hard', None, 5000, None, clubs['PR']),
             (1, 17, 30, 'Sunset Yoga in the Park', 'yoga', 'anyone', 'easy', None, None, 60, clubs['BY']),
             (3, 8, 0, 'Greenpoint Shakeout', 'ride', 'anyone', 'easy', gp, None, None, gc),
-            (3, 18, 0, 'Halloween Glow Walk', 'walk', 'anyone', 'easy', lm, None, None, None),
+            (3, 18, 0, 'Summer Kickoff Walk', 'walk', 'anyone', 'easy', lm, None, None, None),
             (5, 7, 0, 'Strength in the Park', 'strength', 'anyone', 'moderate', None, None, 45, None),
             (6, 18, 30, 'Run Club Tuesday', 'run', 'anyone', 'moderate', None, 8000, None, clubs['PR']),
         ]
@@ -226,7 +226,7 @@ class Command(BaseCommand):
                 ('marvel', 'Rolling out from Grand Army at 8 sharp. No drop for the first 10 miles.', None, 15),
                 ('drew', 'Bringing a spare tube. Anyone need one?', None, 14),
                 ('alex', '', pp, 2),
-                ('sasha', 'Clocks fall back Sunday, so 8 AM will feel like 9. No excuses!', None, 1),
+                ('sasha', 'Sun’s up by 5:25 Sunday, so 8 AM is basically brunch. No excuses!', None, 1),
             ]
             for key, body, rt, hours_ago in lines:
                 m = ChatMessage.objects.create(chat=chat, sender=people[key], body=body,

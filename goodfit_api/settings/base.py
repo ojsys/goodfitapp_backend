@@ -243,17 +243,42 @@ GOOGLE_PLAY_CREDENTIALS = config('GOOGLE_PLAY_CREDENTIALS', default='')
 GOOGLE_RTDN_TOKEN = config('GOOGLE_RTDN_TOKEN', default='')
 # Lets the app buy Plus without a store (development and demos only).
 PLUS_TEST_PURCHASES = config('PLUS_TEST_PURCHASES', default=False, cast=bool)
-# Early RSVP: capped rides open to Plus members first, for this long.
+# Early RSVP: capped rides open to Plus members first, for this long. V2
+# pricing (12/18) no longer lists it as a Plus feature, so it's off by default.
+EARLY_RSVP = config('EARLY_RSVP', default=False, cast=bool)
 EARLY_RSVP_HOURS = config('EARLY_RSVP_HOURS', default=24, cast=int)
 
 # Business portal (Phase 10). Stripe stays off until the key is set.
 STRIPE_SECRET_KEY = config('STRIPE_SECRET_KEY', default='')
 STRIPE_WEBHOOK_SECRET = config('STRIPE_WEBHOOK_SECRET', default='')
-STRIPE_PRICE_PARTNER = config('STRIPE_PRICE_PARTNER', default='')
+# Pricing set A: Partner Starter ($49/mo) and Partner Pro ($149/mo) prices.
+# STRIPE_PRICE_PARTNER (the old single plan) still works for Pro.
+STRIPE_PRICE_STARTER = config('STRIPE_PRICE_STARTER', default='')
+STRIPE_PRICE_PRO = config('STRIPE_PRICE_PRO', default=config('STRIPE_PRICE_PARTNER', default=''))
 # Breakdowns smaller than this are folded into "Other" so no one stands out.
 BUSINESS_MIN_GROUP = config('BUSINESS_MIN_GROUP', default=10, cast=int)
 # The portal's host (business.getlovelly.cloud); /business/ works on any host.
 BUSINESS_HOST = config('BUSINESS_HOST', default='')
+# Portal billing without Stripe, for development and demos: Upgrade to Partner
+# switches the plan at once (invoices say "Not billed"). Off in production.
+BUSINESS_TEST_BILLING = config('BUSINESS_TEST_BILLING', default=False, cast=bool)
+# The client's prototype panels (sample logins on Log in, Reset sample data in
+# Settings) over the seed_portal_demo data. Development and demos only.
+BUSINESS_DEMO = config('BUSINESS_DEMO', default=False, cast=bool)
+
+# Phone verification (V2: personal clubs need a verified phone). Twilio Verify
+# stays off until these are set; then codes go out by SMS. Without them,
+# PHONE_DEV_CODES (development) logs the code instead, and production refuses.
+TWILIO_ACCOUNT_SID = config('TWILIO_ACCOUNT_SID', default='')
+TWILIO_AUTH_TOKEN = config('TWILIO_AUTH_TOKEN', default='')
+TWILIO_VERIFY_SID = config('TWILIO_VERIFY_SID', default='')
+PHONE_DEV_CODES = config('PHONE_DEV_CODES', default=False, cast=bool)
+
+# Personal clubs (V2): anyone can start one with light checks.
+PERSONAL_CLUB_MIN_ACCOUNT_DAYS = config('PERSONAL_CLUB_MIN_ACCOUNT_DAYS', default=7, cast=int)
+PERSONAL_CLUBS_PER_MEMBER = config('PERSONAL_CLUBS_PER_MEMBER', default=1, cast=int)
+# "I showed up": how close to the meeting spot counts as there.
+CHECK_IN_RADIUS_M = config('CHECK_IN_RADIUS_M', default=500, cast=int)
 # The built portal (portal/dist) is served from /static/portal/.
 STATICFILES_DIRS = [('portal', os.path.join(BASE_DIR, 'portal', 'dist'))] \
     if os.path.isdir(os.path.join(BASE_DIR, 'portal', 'dist')) else []

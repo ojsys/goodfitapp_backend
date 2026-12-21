@@ -13,14 +13,11 @@ from apps.events.models import Event, EventRSVP
 from apps.plus.services import early_rsvp
 from apps.safety.visibility import blocked_ids, not_interested_ids
 from apps.users.age_gate import safe_zone
+from apps.users.interests import INTEREST_LABELS  # the shared list
 
 from .feed import person
 from .models import Club, ClubMembership, Follow, Post, Wave
 
-INTEREST_LABELS = {
-    'running': 'Running', 'cycling': 'Cycling', 'strength': 'Strength', 'yoga': 'Yoga',
-    'hiking': 'Hiking', 'pilates': 'Pilates', 'hiit': 'HIIT', 'crossfit': 'CrossFit',
-}
 # Which interest an activity kind counts toward, and how it reads ("Rides 3x a week").
 KIND_VERB = {'ride': 'Rides', 'run': 'Runs', 'walk': 'Walks', 'hike': 'Hikes', 'yoga': 'Does yoga',
              'strength': 'Lifts', 'pilates': 'Does pilates', 'hiit': 'Does HIIT', 'crossfit': 'Does CrossFit'}
@@ -112,7 +109,7 @@ def club_card(club, user):
 
 def suggested_clubs(user, limit=3):
     interests = user.interests or []
-    clubs = Club.objects.annotate(n_members=Count('memberships'))
+    clubs = Club.objects.filter(hidden=False).annotate(n_members=Count('memberships'))
     matching = [c for c in clubs if set(c.interests or []) & set(interests)]
     others = [c for c in clubs if c not in matching]
     ordered = sorted(matching, key=lambda c: -c.n_members) + sorted(others, key=lambda c: -c.n_members)
@@ -124,9 +121,9 @@ def suggested_clubs(user, limit=3):
 
 
 def check_in_window(event):
-    """Check-in opens an hour before the start and closes six hours after."""
-    now = timezone.now()
-    return event.start_time - timedelta(hours=1) <= now <= event.start_time + timedelta(hours=6)
+    """V2: check-in opens at the start time and closes six hours after."""
+    from apps.events.showed_up import is_open
+    return is_open(event)
 
 
 def check_in_state(event, user, going):

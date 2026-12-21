@@ -11,6 +11,7 @@ from .views import (
 )
 from .live_views import LiveActivityViewSet
 from .record_views import ActivityDetailView as RecordedDetailView, ActivityPhotoView, RecordView
+from . import health_import
 
 app_name = 'activities'
 
@@ -24,6 +25,7 @@ urlpatterns = [
     path('<int:pk>/', ActivityDetailView.as_view(), name='activity-detail'),
     # Phase 2: Record -> Save -> Activity detail.
     path('record/', RecordView.as_view(), name='activity-record'),
+    path('import/', health_import.ImportView.as_view(), name='activity-import'),
     path('<int:pk>/detail/', RecordedDetailView.as_view(), name='activity-view'),
     path('<int:pk>/photos/', ActivityPhotoView.as_view(), name='activity-photos'),
     path('recent/', RecentActivitiesView.as_view(), name='recent-activities'),

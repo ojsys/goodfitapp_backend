@@ -5,6 +5,7 @@ User Models for GoodFit API
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 from django.utils import timezone
+from . import interests as interests_list
 
 
 class UserManager(BaseUserManager):
@@ -49,6 +50,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     avatar_url = models.URLField(max_length=500, blank=True, null=True)
     # An avatar uploaded from the device. Takes precedence over avatar_url.
     avatar = models.ImageField(upload_to='avatars/', blank=True, null=True)
+    # Initials-avatar color where there's no photo (portal team lists). Blank: picked from the name.
+    avatar_color = models.CharField(max_length=7, blank=True)
     bio = models.TextField(max_length=500, blank=True)
 
     # Body metrics. Weight is what makes calorie estimation possible — without
@@ -67,11 +70,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     headline = models.CharField(max_length=80, blank=True)
 
     INTENTS = ('community', 'fitness', 'romantic')
-    INTERESTS = (
-        'running', 'cycling', 'strength', 'yoga', 'hiking',
-        'pilates', 'hiit', 'crossfit', 'walking', 'swimming',
-    )
-    MAX_INTERESTS = 3
+    # The shared list and limit live in apps/users/interests.py.
+    INTERESTS = interests_list.INTERESTS
+    MAX_INTERESTS = interests_list.MAX_INTERESTS
     # What the member is here for. 'romantic' turns on A Good Match.
     intents = models.JSONField(default=list, blank=True)
     interests = models.JSONField(default=list, blank=True)
@@ -112,6 +113,17 @@ class User(AbstractBaseUser, PermissionsMixin):
     id_verified = models.BooleanField(default=False)
     # Host an event > community ride: the host agreement, once.
     host_agreed_at = models.DateTimeField(null=True, blank=True)
+    # Verified mobile number in E.164 ("+17185550142"). Needed to start a
+    # personal club (V2). Never shown to other members.
+    phone = models.CharField(max_length=20, blank=True)
+    phone_verified_at = models.DateTimeField(null=True, blank=True)
+    # Connected apps (V2): workouts imported from Apple Health or Health
+    # Connect. Imports stay private until health_share is on.
+    HEALTH_SOURCES = ('apple_health', 'health_connect')
+    health_source = models.CharField(max_length=20, blank=True)
+    health_import = models.BooleanField(default=True)
+    health_share = models.BooleanField(default=False)
+    health_synced_at = models.DateTimeField(null=True, blank=True)
 
     # Social sign-in subjects (Apple "sub", Google "sub").
     apple_sub = models.CharField(max_length=255, null=True, blank=True, unique=True)

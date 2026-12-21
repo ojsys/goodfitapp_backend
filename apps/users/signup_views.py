@@ -306,7 +306,7 @@ class OnboardingSerializer(serializers.Serializer):
 
 
 class OnboardingView(_Onboarding):
-    """Save What's your good fit (1+ intents), Interests (1 to 3) and the
+    """Save What's your good fit (1+ intents), Interests (1 to MAX_INTERESTS, 5) and the
     photo step. Also used later from Edit profile."""
 
     def patch(self, request):

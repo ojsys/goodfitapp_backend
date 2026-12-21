@@ -122,6 +122,9 @@ class Match(models.Model):
     b_kept = models.BooleanField(default=False)
     a_open = models.BooleanField(default=False)
     b_open = models.BooleanField(default=False)
+    # V2: "High five" on the locked match (A Good Match's hello).
+    a_high_five = models.BooleanField(default=False)
+    b_high_five = models.BooleanField(default=False)
     ended_at = models.DateTimeField(null=True, blank=True)
     ended_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
 

@@ -337,6 +337,15 @@ class TestStoreAndExpiryTests(Base):
 
 
 class PlusFeatureTests(Base):
+    def test_early_rsvp_off_by_default(self):
+        """V2 pricing: events are free for members; early RSVP isn't a Plus feature."""
+        host = member('host@example.com', 'Drew Host')
+        ride = event(host, days=5, max_attendees=12)
+        r = self.c(self.alex).post(f'/api/events/{ride.id}/rsvp/', {'status': 'going'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertIsNone(event_card(ride, self.alex)['early'])
+
+    @override_settings(EARLY_RSVP=True)
     def test_early_rsvp_on_capped_rides(self):
         host = member('host@example.com', 'Drew Host')
         ride = event(host, days=5, max_attendees=12)
@@ -364,9 +373,6 @@ class PlusFeatureTests(Base):
         self.assertIsNone(svc.rsvp_opens_at(event(host, days=5)))
         self.assertIsNone(svc.rsvp_opens_at(event(host, days=1, max_attendees=10)))
 
-    def test_story_styles(self):
-        styles = svc.story_styles(self.alex)
-        self.assertEqual([s['id'] for s in styles if not s['locked']], ['classic'])
-        Subscription.objects.create(user=self.alex, store='comp')
-        svc.refresh_plan(self.alex)
+    def test_story_styles_all_free(self):
+        """V2 pricing: story styles are free for everyone."""
         self.assertFalse(any(s['locked'] for s in svc.story_styles(self.alex)))

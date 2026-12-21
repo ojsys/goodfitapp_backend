@@ -98,12 +98,9 @@ class EventsTests(Base):
         p.update(over)
         return p
 
-    def test_community_ride_needs_plus_and_agreement(self):
+    def test_community_ride_free_to_25_spots_with_agreement(self):
+        """V2: hosting is free for everyone up to 25 spots; Plus goes to 60."""
         c = self.client_for(self.me)
-        r = c.post('/api/social/events/host/', self.host_payload(), format='json')
-        self.assertEqual(r.status_code, 402)
-        self.me.plan = 'plus'
-        self.me.save()
         r = c.post('/api/social/events/host/', self.host_payload(), format='json')
         self.assertEqual(r.data['code'], 'agreement_required')
         r = c.post('/api/social/events/host/', self.host_payload(agree=True), format='json')
@@ -111,9 +108,33 @@ class EventsTests(Base):
         e = Event.objects.get(title='Saturday Shakeout Ride')
         self.assertEqual(e.kind, 'community')
         self.assertTrue(EventRSVP.objects.filter(event=e, user=self.me).exists())
-        # Agreement is remembered.
-        r = c.post('/api/social/events/host/', self.host_payload(title='Again'), format='json')
+        # Agreement is remembered; 25 spots is still free.
+        r = c.post('/api/social/events/host/', self.host_payload(title='Again', capacity=25), format='json')
         self.assertEqual(r.status_code, 201)
+        # Bigger events are Plus.
+        r = c.post('/api/social/events/host/', self.host_payload(title='Big', capacity=26), format='json')
+        self.assertEqual((r.status_code, r.data['code']), (402, 'plus_required'))
+        type(self.me).objects.filter(pk=self.me.pk).update(plan='plus')
+        r = c.post('/api/social/events/host/', self.host_payload(title='Big', capacity=60), format='json')
+        self.assertEqual(r.status_code, 201)
+        r = c.post('/api/social/events/host/', self.host_payload(title='Huge', capacity=61), format='json')
+        self.assertEqual(r.data['code'], 'capacity')
+
+    def test_non_route_activities_drop_route_and_no_drop(self):
+        from apps.routes.models import Route
+        c = self.client_for(self.me)
+        c.post('/api/social/events/host/', self.host_payload(agree=True, title='Warmup'), format='json')
+        route = Route.objects.create(owner=self.me, name='Loop', line=LOOP, visibility='public')
+        for act in ('yoga', 'pickleball', 'tennis', 'class'):
+            r = c.post('/api/social/events/host/', self.host_payload(
+                title=f'Open {act}', activity_type=act, no_drop=True, route=route.id), format='json')
+            self.assertEqual(r.status_code, 201, r.data)
+            e = Event.objects.get(title=f'Open {act}')
+            self.assertEqual((e.activity_type, e.no_drop, e.route_id), (act, False, None))
+            self.assertNotIn('route', r.data['summary']['meta2'].lower())
+            self.assertNotIn('no-drop', r.data['summary']['meta2'])
+        r = c.post('/api/social/events/host/', self.host_payload(title='Golf', activity_type='golf'), format='json')
+        self.assertEqual(r.data['code'], 'activity')
 
     def test_suggest_then_approve(self):
         ClubMembership.objects.create(club=self.club, user=self.me)
@@ -258,3 +279,60 @@ class DetailsTests(Base):
         self.assertEqual(self.client_for(self.me).get(f'/api/social/events/{e.id}/').status_code, 404)
         ClubMembership.objects.create(club=club, user=self.me)
         self.assertEqual(self.client_for(self.me).get(f'/api/social/events/{e.id}/').status_code, 200)
+
+
+@override_settings(PHONE_DEV_CODES=True, TWILIO_ACCOUNT_SID='', PERSONAL_CLUB_MIN_ACCOUNT_DAYS=7,
+                   PERSONAL_CLUBS_PER_MEMBER=1)
+class PersonalClubTests(Base):
+    """V2: anyone can start a club with a verified phone, a 7+ day old account
+    and one personal club at a time."""
+
+    def verify_phone(self, c, number='(718) 555-0142'):
+        from django.core.cache import cache
+        self.assertEqual(c.post('/api/auth/phone/', {'phone': number}, format='json').status_code, 200)
+        code = cache.get('phone-code:+17185550142')
+        r = c.post('/api/auth/phone/verify/', {'phone': number, 'code': '000000' if code != '000000' else '111111'},
+                   format='json')
+        self.assertEqual(r.data['code'], 'code')
+        r = c.post('/api/auth/phone/verify/', {'phone': number, 'code': code}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+
+    def test_checks_then_create(self):
+        c = self.client_for(self.me)
+        type(self.me).objects.filter(pk=self.me.pk).update(created_at=timezone.now() - dt.timedelta(days=2))
+        e = c.get('/api/social/clubs/start/').data
+        self.assertFalse(e['ok'])
+        self.assertEqual([x['ok'] for x in e['checks']], [False, False, True])
+        r = c.post('/api/social/clubs/start/', {'name': 'Morning Movers'}, format='json')
+        self.assertEqual((r.status_code, r.data['code']), (403, 'club_phone'))
+
+        self.verify_phone(c)
+        type(self.me).objects.filter(pk=self.me.pk).update(created_at=timezone.now() - dt.timedelta(days=30))
+        e = c.get('/api/social/clubs/start/').data
+        self.assertTrue(e['ok'], e)
+        self.assertEqual(e['checks'][0]['sub'], '+1 ••• ••• 0142')
+
+        r = c.post('/api/social/clubs/start/', {'name': 'Fort Greene Morning Movers', 'activity': 'Pickleball',
+                                                'where': 'online', 'meeting_spot': 'ignored'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        club = Club.objects.get(name='Fort Greene Morning Movers')
+        self.assertEqual((club.personal, club.meets_online, club.meeting_spot, club.initials, club.owner),
+                         (True, True, '', 'FG', self.me))
+        self.assertEqual(r.data['club']['role'], 'Organizer')
+        # One at a time.
+        r = c.post('/api/social/clubs/start/', {'name': 'Second'}, format='json')
+        self.assertEqual(r.data['code'], 'club_limit')
+
+    def test_phone_used_once_and_off_without_sms(self):
+        self.verify_phone(self.client_for(self.friend))
+        from django.core.cache import cache
+        c = self.client_for(self.me)
+        c.post('/api/auth/phone/', {'phone': '718-555-0142'}, format='json')
+        r = c.post('/api/auth/phone/verify/', {'phone': '718-555-0142', 'code': cache.get('phone-code:+17185550142')},
+                   format='json')
+        self.assertEqual(r.data['code'], 'phone_taken')
+        with self.settings(PHONE_DEV_CODES=False):
+            r = c.post('/api/auth/phone/', {'phone': '718-555-0199'}, format='json')
+            self.assertEqual((r.status_code, r.data['code']), (503, 'sms_unavailable'))
+        r = c.post('/api/auth/phone/', {'phone': '12'}, format='json')
+        self.assertEqual(r.data['code'], 'phone')

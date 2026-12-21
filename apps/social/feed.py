@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from apps.activities.models import Activity
 
-from .models import ClubMembership, Follow, Post, Prop
+from .models import ClubMembership, Follow, Post, Prop, hello_kind
 from .privacy import track_for
 
 PAGE = 20
@@ -37,6 +37,8 @@ def person(user, request=None):
         'initials': initials,
         'photo': user.photo_url(request),
         'neighborhood': user.neighborhood,
+        # Which hello to show for this person: 'fist_bump' or 'wave'.
+        'hello': hello_kind(user),
     }
 
 

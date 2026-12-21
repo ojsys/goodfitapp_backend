@@ -116,3 +116,7 @@ print(f"CORS: Allow all origins = {CORS_ALLOW_ALL_ORIGINS}")
 
 # Buy Plus without a store while developing.
 PLUS_TEST_PURCHASES = config('PLUS_TEST_PURCHASES', default=True, cast=bool)  # noqa: F405
+
+BUSINESS_TEST_BILLING = config('BUSINESS_TEST_BILLING', default=True, cast=bool)  # noqa: F405
+PHONE_DEV_CODES = config('PHONE_DEV_CODES', default=True, cast=bool)  # noqa: F405
+BUSINESS_DEMO = config('BUSINESS_DEMO', default=True, cast=bool)  # noqa: F405

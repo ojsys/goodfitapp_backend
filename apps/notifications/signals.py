@@ -47,7 +47,8 @@ def on_follow(sender, instance, created, **kw):
 @receiver(post_save, sender=Wave)
 def on_wave(sender, instance, created, **kw):
     if created:
-        notify(instance.recipient, 'wave', [B(_name(instance.sender)), T(' waved at you. Say hi back?')],
+        what = ' sent you a fist bump. Bump back?' if instance.kind == 'fist_bump' else ' waved at you. Say hi back?'
+        notify(instance.recipient, 'wave', [B(_name(instance.sender)), T(what)],
                actor=instance.sender, link=f'/people/{instance.sender_id}')
 
 

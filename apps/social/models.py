@@ -39,8 +39,18 @@ class Club(models.Model):
     tagline = models.CharField(max_length=80, blank=True)
     # Onboarding interest keys this club is about (users.models.INTERESTS).
     interests = models.JSONField(default=list, blank=True)
-    # Only verified partner businesses run clubs (requirements: Plans).
     is_house = models.BooleanField(default=False, help_text='GoodCo house club')
+    # V2: anyone can start a club. A personal club is run by a member (one at a
+    # time); a partner's club is linked from its BusinessAccount.
+    personal = models.BooleanField(default=False)
+    # "Online or it moves": virtual classes, at-home crews, no fixed spot.
+    meets_online = models.BooleanField(default=False)
+    # Club page, edited in the business portal.
+    description = models.TextField(blank=True)
+    activity = models.CharField(max_length=20, blank=True, help_text='Main activity: Ride, Run, Yoga…')
+    meeting_spot = models.CharField(max_length=120, blank=True)
+    # The partner running it was discontinued: the club leaves the app.
+    hidden = models.BooleanField(default=False)
     owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='owned_clubs')
     # Role -> permissions, overriding the defaults (ClubMembership.DEFAULT_PERMISSIONS).
     # Owners always have every permission.
@@ -234,7 +244,7 @@ class Post(models.Model):
 
 
 class Prop(models.Model):
-    """Props (kudos) on a post or an activity."""
+    """Props on a post or an activity."""
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='props_given')
     post = models.ForeignKey(Post, on_delete=models.CASCADE, null=True, blank=True, related_name='props')
@@ -278,12 +288,22 @@ class Comment(models.Model):
         ]
 
 
+def hello_kind(recipient):
+    """V2 hellos match intent: a fist bump for someone here for fitness, a
+    wave otherwise (friends). A Good Match has its own high five.
+    Assumption, to confirm with Marv: the recipient's intents decide."""
+    return 'fist_bump' if 'fitness' in (recipient.intents or []) else 'wave'
+
+
 class Wave(models.Model):
-    """"Say hi" on suggested people and new club members. Becomes a
-    notification in Phase 6."""
+    """A hello on suggested people, Fit Buddies, profiles and new club
+    members. [kind] is set from the recipient when it is sent."""
+
+    KINDS = (('wave', 'Wave'), ('fist_bump', 'Fist bump'))
 
     sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='waves_sent')
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='waves_received')
+    kind = models.CharField(max_length=12, choices=KINDS, default='wave')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

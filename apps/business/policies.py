@@ -7,7 +7,7 @@ from django.shortcuts import render
 GUIDELINES = [
     ('Show up with respect', 'Every pace, body and background belongs here.', [
         'No harassment, hate speech or body shaming, in chats or on the road.',
-        'Cheer people on. Kudos and comments should lift people up.',
+        'Cheer people on. Props and comments should lift people up.',
         'Disagree kindly, and take it private if it gets heated.']),
     ('Move safely together', 'Group rides only work when everyone looks out for each other.', [
         'Follow ride leaders, traffic laws and the posted pace.',
@@ -42,7 +42,7 @@ FEATURED = [
         'The details are accurate: what it is, when, where and what it costs.',
         'It’s run by a real, verified business.']),
     ('Where featured events appear', 'Only in places members go to find things to do.', [
-        'The top slot on Events, a card in Home feeds and, on the Partner plan, the Community hub.',
+        'The top slot on Events, a card in Home feeds and, on Partner Pro, the Community hub.',
         'Never in ride chats, direct messages, match chats or A Good Match.']),
     ('Who sees them', 'Targeting uses only neighborhood and the interests members chose.', [
         'Never dating status, age or health data.']),
@@ -50,7 +50,7 @@ FEATURED = [
         'Breakdowns smaller than 10 people are grouped as “Other” so no one can be singled out.',
         'A member’s name is shared with you only if they choose to share it when they check in.']),
     ('Billing', 'You’re only charged once your event is approved.', [
-        'Spotlight and Boost are charged once per event. The Partner plan is billed monthly and includes up to '
+        'Spotlight and Boost are charged once per event. Partner plans are billed monthly; Partner Pro includes up to '
         '4 featured events a month.']),
 ]
 

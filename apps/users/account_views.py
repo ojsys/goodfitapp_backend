@@ -111,6 +111,10 @@ def settings_payload(user):
                     'resolved': reports.filter(status='resolved').count()},
         'match': {'visible': user.match_opted_in, 'paused': user.match_paused},
         'notifications': notif(user),
+        # Connected apps (V2): Apple Health / Health Connect.
+        'health': {'source': user.health_source, 'import': user.health_import, 'share': user.health_share,
+                   'imported': user.activities.filter(source__in=user.HEALTH_SOURCES).count(),
+                   'synced_at': user.health_synced_at.isoformat() if user.health_synced_at else None},
     }
 
 
@@ -127,6 +131,17 @@ class SettingsView(APIView):
             if key in d:
                 setattr(u, key, bool(d[key]))
                 fields.append(key)
+        if 'health' in d and isinstance(d['health'], dict):
+            h = d['health']
+            if 'source' in h:
+                if h['source'] not in ('', *u.HEALTH_SOURCES):
+                    return _bad('health', 'Pick Apple Health or Health Connect.')
+                u.health_source = h['source']
+                fields.append('health_source')
+            for key in ('import', 'share'):
+                if key in h:
+                    setattr(u, f'health_{key}', bool(h[key]))
+                    fields.append(f'health_{key}')
         if 'default_visibility' in d:
             if d['default_visibility'] not in VISIBILITY:
                 return _bad('visibility', 'Pick who sees your activities.')
@@ -274,3 +289,37 @@ class DeleteAccountView(APIView):
             Device.objects.filter(user=u).delete()
             u.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PhoneView(APIView):
+    """Verify a mobile number (V2: personal clubs need one).
+    POST {phone}: text a code. POST {phone, code} to /phone/verify/: confirm."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .phone import PhoneError, normalize, send_code
+        try:
+            phone = normalize(request.data.get('phone'))
+            send_code(phone)
+        except PhoneError as e:
+            return _bad(e.code, e.message, status.HTTP_503_SERVICE_UNAVAILABLE if e.code == 'sms_unavailable' else 400)
+        return Response({'sent': True, 'phone': phone})
+
+
+class PhoneVerifyView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        from .phone import PhoneError, check_code, normalize
+        try:
+            phone = normalize(request.data.get('phone'))
+            check_code(phone, request.data.get('code'))
+        except PhoneError as e:
+            return _bad(e.code, e.message, status.HTTP_503_SERVICE_UNAVAILABLE if e.code == 'sms_unavailable' else 400)
+        if User.objects.filter(phone=phone, phone_verified_at__isnull=False).exclude(pk=request.user.pk).exists():
+            return _bad('phone_taken', 'That number is already on another account.')
+        u = request.user
+        u.phone, u.phone_verified_at = phone, timezone.now()
+        u.save(update_fields=['phone', 'phone_verified_at'])
+        return Response({'verified': True})

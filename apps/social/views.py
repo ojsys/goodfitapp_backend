@@ -15,7 +15,7 @@ from apps.activities.models import Activity
 from apps.users.models import User
 
 from . import feed, home
-from .models import Club, ClubMembership, Comment, Follow, Post, PrivacyZone, Prop, Wave
+from .models import Club, ClubMembership, Comment, Follow, Post, PrivacyZone, Prop, Wave, hello_kind
 from apps.safety.visibility import blocked_ids, is_blocked
 
 from .privacy import can_view_activity, can_view_post
@@ -291,8 +291,8 @@ class WaveView(APIView):
         other = get_object_or_404(User, pk=pk, is_active=True)
         if is_blocked(request.user, other.id):
             return _bad('not_found', 'Not found.', status.HTTP_404_NOT_FOUND)
-        Wave.objects.get_or_create(sender=request.user, recipient=other)
-        return Response({'waved': True})
+        Wave.objects.get_or_create(sender=request.user, recipient=other, defaults={'kind': hello_kind(other)})
+        return Response({'waved': True, 'hello': hello_kind(other)})
 
     def delete(self, request, pk):
         Wave.objects.filter(sender=request.user, recipient_id=pk).delete()

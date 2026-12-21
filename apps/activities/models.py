@@ -23,6 +23,10 @@ class Activity(models.Model):
         ('hiit', 'HIIT'),
         ('crossfit', 'CrossFit'),
         ('swim', 'Swim'),  # legacy records only
+        # V2: "I showed up" at events with no Record activity.
+        ('pickleball', 'Pickleball'),
+        ('tennis', 'Tennis'),
+        ('class', 'Class'),
     ]
     GPS_TYPES = {'ride', 'run', 'walk', 'hike'}
     # Older app builds sent capitalized names.
@@ -74,6 +78,10 @@ class Activity(models.Model):
     # Share sheet: "Anyone with the link" opens the public page even if
     # visibility is followers or club.
     link_public = models.BooleanField(default=False)
+    # Where it came from: recorded in the app, "I showed up", or imported from
+    # Apple Health / Health Connect (external_id is that store's workout id).
+    source = models.CharField(max_length=20, default='app', blank=True)
+    external_id = models.CharField(max_length=128, blank=True)
     # Fastest stretches over standard distances, e.g. {"10 mi": 1664} (seconds).
     best_efforts = models.JSONField(default=dict, blank=True)
     # For 'club' visibility: which club's members can see it.
@@ -121,6 +129,11 @@ class Activity(models.Model):
             models.UniqueConstraint(
                 fields=['user', 'client_id'], name='activity_unique_client_id',
                 condition=models.Q(client_id__isnull=False),
+            ),
+            # An imported workout comes in once.
+            models.UniqueConstraint(
+                fields=['user', 'source', 'external_id'], name='activity_unique_import',
+                condition=~models.Q(external_id=''),
             ),
         ]
 

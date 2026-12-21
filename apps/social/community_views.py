@@ -6,7 +6,7 @@ GET  /api/social/clubs/<id>/                club page
 GET  /api/social/clubs/<id>/members/?offset=
 GET  /api/social/clubs/<id>/leaderboard/
 GET  /api/social/events/?date=YYYY-MM-DD&type=ride
-POST /api/social/events/host/               community ride (Plus) or suggestion
+POST /api/social/events/host/               community ride (free to 25 spots) or suggestion
 GET  /api/social/buddies/?filter=ride|run|yoga|mornings|near
 POST/DELETE /api/social/buddies/<id>/hide/  not interested (+ undo)
 POST /api/social/buddies/<id>/invite/       invite to a ride you're going to
@@ -28,7 +28,7 @@ from apps.routes.views import visible_routes
 from apps.users.age_gate import safe_zone
 from apps.users.models import User
 
-from . import community
+from . import community, personal_clubs
 from .feed import person
 from .models import Club, ClubMembership, ClubTeamLog, Hide, RideInvite, RideSuggestion
 
@@ -48,7 +48,7 @@ class ClubView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, pk):
-        club = get_object_or_404(Club, pk=pk)
+        club = get_object_or_404(Club, pk=pk, hidden=False)
         return Response(community.club_page(club, request.user, request))
 
 
@@ -56,7 +56,7 @@ class ClubMembersView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, pk):
-        club = get_object_or_404(Club, pk=pk)
+        club = get_object_or_404(Club, pk=pk, hidden=False)
         offset = max(0, int(request.query_params.get('offset') or 0))
         return Response({'count': club.memberships.count(),
                          'items': community.club_members(club, request.user, request, offset)})
@@ -66,7 +66,7 @@ class ClubLeaderboardView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, pk):
-        club = get_object_or_404(Club, pk=pk)
+        club = get_object_or_404(Club, pk=pk, hidden=False)
         return Response({'items': community.leaders(club, request.user, request)})
 
 
@@ -93,12 +93,21 @@ class EventDetailView(APIView):
         return Response(community.event_detail(e, request.user, request))
 
 
+# V2 (12/18): hosting is free up to 25 spots; Plus unlocks bigger events (up
+# to 60), co-hosts and weekly repeats.
+HOST_FREE_SPOTS = 25
+HOST_PLUS_SPOTS = 60
+# Only these meet on a route. Yoga, pickleball, tennis and classes never ask
+# for a route or show No-drop.
+ROUTE_ACTIVITIES = ('ride', 'run', 'walk')
+
+
 class HostEventView(APIView):
-    """Host an event: a community ride (Plus, host agreement once) or a
-    suggestion to one of your clubs (free)."""
+    """Host an event: a community ride (free up to 25 spots, host agreement
+    once) or a suggestion to one of your clubs."""
 
     permission_classes = [permissions.IsAuthenticated]
-    ACTIVITIES = ('ride', 'run', 'walk', 'yoga')
+    ACTIVITIES = ('ride', 'run', 'walk', 'yoga', 'pickleball', 'tennis', 'class')
 
     def post(self, request):
         user = request.user
@@ -131,13 +140,17 @@ class HostEventView(APIView):
             cap = int(d.get('capacity') or 20)
         except (TypeError, ValueError):
             return _bad('capacity', 'Spots must be a number.')
-        if not 2 <= cap <= 60:
-            return _bad('capacity', 'Spots must be between 2 and 60.')
+        if not 2 <= cap <= HOST_PLUS_SPOTS:
+            return _bad('capacity', f'Spots must be between 2 and {HOST_PLUS_SPOTS}.')
+        if cap > HOST_FREE_SPOTS and user.plan != 'plus':
+            return _bad('plus_required', f'Hosting is free up to {HOST_FREE_SPOTS} spots. Bigger events are part of Plus.',
+                        status.HTTP_402_PAYMENT_REQUIRED)
+        on_route = act in ROUTE_ACTIVITIES
         who = d.get('who_can_join', 'anyone')
         if who not in ('club', 'anyone', 'invite'):
             return _bad('who', 'Pick who can join.')
         route = None
-        if d.get('route'):
+        if on_route and d.get('route'):
             route = visible_routes(user).filter(pk=d['route']).first()
             if not route:
                 return _bad('route', 'That route isn’t available.')
@@ -148,7 +161,8 @@ class HostEventView(APIView):
                 return _bad('not_a_member', 'Pick a club you’re in.')
             club = m.club
         fields = dict(title=title[:200], activity_type=act, start=start.isoformat(), meeting_spot=spot[:200],
-                      route=route.id if route else None, pace=pace, no_drop=bool(d.get('no_drop', True)),
+                      route=route.id if route else None, pace=pace,
+                      no_drop=on_route and bool(d.get('no_drop', True)),
                       capacity=cap, who_can_join=who)
 
         if mode == 'suggest':
@@ -156,9 +170,7 @@ class HostEventView(APIView):
             return Response({'mode': 'suggest', 'suggestion': s.id, 'club': club.name, 'status': 'new',
                              'summary': summary(fields, route, user)}, status=status.HTTP_201_CREATED)
 
-        # Community ride: Plus only, host agreement once (requirements).
-        if user.plan != 'plus':
-            return _bad('plus_required', 'Hosting community rides is part of Plus.', status.HTTP_402_PAYMENT_REQUIRED)
+        # Community ride: free for everyone (V2), host agreement once.
         if not user.host_agreed_at:
             if not d.get('agree'):
                 return _bad('agreement_required', 'Agree to the host agreement first.', status.HTTP_409_CONFLICT)
@@ -208,14 +220,16 @@ def approve_suggestion(s, reviewer, checked=False):
 def summary(fields, route, user):
     tz = safe_zone(user.timezone)
     start = datetime.fromisoformat(fields['start']).astimezone(tz)
-    route_bit = f'{route.name} · {route.distance_m / 1609.344:.1f} mi' if route else 'No set route'
+    on_route = fields['activity_type'] in ROUTE_ACTIVITIES
+    route_bit = (f'{route.name} · {route.distance_m / 1609.344:.1f} mi · ' if route
+                 else 'No set route · ' if on_route else '')
     who = {'club': 'Club members', 'anyone': 'Anyone', 'invite': 'Invite only'}[fields['who_can_join']]
     return {
         'weekday': start.strftime('%a').upper(),
         'day': start.day,
         'title': fields['title'],
         'meta': f"{start.strftime('%a %b %-d')} · {start.strftime('%-I:%M %p')} · {fields['meeting_spot']}",
-        'meta2': f"{route_bit} · {fields['pace'].capitalize()}{', no-drop' if fields['no_drop'] else ''}"
+        'meta2': f"{route_bit}{fields['pace'].capitalize()}{', no-drop' if fields['no_drop'] else ''}"
                  f" · {fields['capacity']} spots · {who}",
     }
 
@@ -294,3 +308,20 @@ class LocationView(APIView):
         u.approx_lat = u.approx_lng = None
         u.save(update_fields=['approx_lat', 'approx_lng'])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class StartClubView(APIView):
+    """V2 personal clubs. GET: the checks on "Start your own club".
+    POST {name, activity, where: spot|online, meeting_spot}: create it."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        return Response(personal_clubs.eligibility(request.user))
+
+    def post(self, request):
+        try:
+            club = personal_clubs.create(request.user, request.data)
+        except personal_clubs.NotAllowed as e:
+            return _bad(e.code, e.message, status.HTTP_403_FORBIDDEN if e.code.startswith('club_') else 400)
+        return Response({'club': community.club_summary(club, request.user, request)}, status=status.HTTP_201_CREATED)

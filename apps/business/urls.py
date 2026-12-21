@@ -1,9 +1,23 @@
 from django.urls import path
 
+from . import handoff
+from . import portal_views as pv
 from . import views as v
 
 A = 'a/<int:acct>/'
 urlpatterns = [
+    # The portal (portal/src): one state snapshot, server-checked actions.
+    path('mine/', handoff.MineView.as_view()),
+    path('handoff/', handoff.HandoffView.as_view()),
+    path('portal/state/', pv.StateView.as_view()),
+    path('portal/login/', pv.LoginView.as_view()),
+    path('portal/logout/', pv.LogoutView.as_view()),
+    path('portal/signup/', pv.SignupView.as_view()),
+    path('portal/do/<str:action>/', pv.DoView.as_view()),
+    path('portal/people/', pv.PeopleView.as_view()),
+    path('portal/reach/', pv.ReachView.as_view()),
+    path('portal/demo/login/', pv.DemoLoginView.as_view()),
+    path('portal/demo/reset/', pv.DemoResetView.as_view()),
     path('session/', v.SessionView.as_view()),
     path('login/', v.LoginView.as_view()),
     path('logout/', v.LogoutView.as_view()),

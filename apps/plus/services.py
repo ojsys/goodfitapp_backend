@@ -385,8 +385,9 @@ def end_test(user):
 def rsvp_opens_at(event):
     """Early RSVP: capped rides open to Plus members first. Everyone else can
     RSVP EARLY_RSVP_HOURS after it's posted (and at least two days before it
-    starts). None once it's open to all."""
-    if not event.max_attendees or not event.created_at:
+    starts). None once it's open to all.
+    V2 pricing (12/18) drops it from Plus, so it's off unless EARLY_RSVP is set."""
+    if not settings.EARLY_RSVP or not event.max_attendees or not event.created_at:
         return None
     opens = min(event.created_at + timedelta(hours=settings.EARLY_RSVP_HOURS),
                 event.start_time - timedelta(hours=48))
@@ -412,8 +413,9 @@ def rsvp_blocked(event, user):
     return f'Plus members get first dibs on this ride. RSVP opens to everyone {e["label"]}.'
 
 
-STORY_STYLES = [('classic', 'Classic', False), ('light', 'Light', True), ('olive', 'Olive', True),
-                ('clay', 'Clay', True)]
+# V2 pricing (12/18): story styles are no longer a Plus feature; all are free.
+STORY_STYLES = [('classic', 'Classic', False), ('light', 'Light', False), ('olive', 'Olive', False),
+                ('clay', 'Clay', False)]
 
 
 def story_styles(user):

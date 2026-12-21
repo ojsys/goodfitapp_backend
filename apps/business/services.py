@@ -19,16 +19,13 @@ from django.utils import timezone
 
 from apps.events.models import Event, EventRSVP
 from apps.social.models import ClubMembership, ClubTeamLog
+from apps.users.interests import INTEREST_LABELS  # the shared list
 
-from .models import (BusinessAccount, BusinessLog, BusinessMember, FeaturedImpression, FeaturedPlacement,
-                     NameFlag, TeamInvite)
+from .models import (BusinessAccount, BusinessInvoice, BusinessLog, BusinessMember, FeaturedImpression,
+                     FeaturedPlacement, NameFlag, TeamInvite)
 
 MIN_GROUP = getattr(settings, 'BUSINESS_MIN_GROUP', 10)
 ROLE_ORDER = ['ride_leader', 'organizer', 'admin', 'owner']
-INTEREST_LABELS = {
-    'running': 'Running', 'cycling': 'Cycling', 'strength': 'Strength', 'yoga': 'Yoga', 'hiking': 'Hiking',
-    'pilates': 'Pilates', 'hiit': 'HIIT', 'crossfit': 'CrossFit', 'walking': 'Walking', 'swimming': 'Swimming',
-}
 DEFAULT_NEIGHBORHOODS = ['Fort Greene', 'Clinton Hill', 'Prospect Heights', 'Boerum Hill', 'Park Slope',
                          'Williamsburg']
 
@@ -63,10 +60,10 @@ class Access:
             return True
         if self.club_member and self.club_member.role == self.role:
             return self.club_member.can(perm)
-        if self.account.club_id:
-            grid = self.account.club.permissions.get(self.role) if self.account.club.permissions else None
-            if grid is not None:
-                return perm in grid
+        source = self.account.club.permissions if self.account.club_id else self.account.permissions
+        grid = source.get(self.role) if source else None
+        if grid is not None:
+            return perm in grid
         return perm in ClubMembership.DEFAULT_PERMISSIONS.get(self.role, [])
 
     def need(self, perm):
@@ -96,8 +93,12 @@ def access(user, account_id):
     return a
 
 
-def log(acct, actor, action):
-    if acct.club_id:
+def log(acct, actor, action, as_house=False):
+    """One line in the account's activity. as_house: done by GoodCo on a
+    partner's account (shown as "A Good Fit")."""
+    if as_house:
+        BusinessLog.objects.create(account=acct, actor=actor, action=action, as_house=True)
+    elif acct.club_id:
         ClubTeamLog.objects.create(club_id=acct.club_id, actor=actor, action=action)
     else:
         BusinessLog.objects.create(account=acct, actor=actor, action=action)
@@ -108,8 +109,7 @@ def plan_line(acct):
         return 'Parent company · House account'
     bits = ['Verified' if acct.status == 'verified' else
             ('Not approved' if acct.status == 'rejected' else 'Verification pending')]
-    if acct.partner:
-        bits.append('Partner plan')
+    bits.append(f'Partner {acct.tier}')
     return ' · '.join(bits)
 
 
@@ -141,7 +141,7 @@ def signup(user, data):
         acct = BusinessAccount.objects.create(
             name=name[:120], category=category, address=(data.get('address') or '')[:200],
             website=(data.get('website') or '')[:200], work_email=data.get('email') or user.email,
-            agreed_at=timezone.now())
+            agreed_at=timezone.now(), plan='starter')  # Starter; billing starts once verified
         BusinessMember.objects.create(account=acct, user=user, role='owner')
         log(acct, user, 'created the business account')
     return acct
@@ -307,8 +307,8 @@ def save_draft(a, data, placement=None):
         start = datetime.fromisoformat(f'{data.get("date")}T{data.get("time") or "09:00"}').replace(tzinfo=tz)
     except (TypeError, ValueError):
         raise Denied('date', 'Pick a date and start time.', 400)
-    if start <= timezone.now() + timedelta(hours=12):
-        raise Denied('date', 'Pick a date at least a day away so there’s time to review it.', 400)
+    if start < timezone.now() + timedelta(hours=1):
+        raise Denied('date', 'Pick a time at least an hour from now.', 400)
     location = (data.get('location') or '').strip()
     if not location:
         raise Denied('location', 'Add where it happens.', 400)
@@ -362,9 +362,9 @@ def submit(a, placement):
                      'Your draft is saved.', 409)
     if placement.package == 'partner':
         if not acct.partner:
-            raise Denied('partner_required', 'The Partner package needs the Partner plan.', 402)
+            raise Denied('partner_required', 'Included featured events are part of Partner Pro.', 402)
         if not acct.is_house and partner_used(acct) >= FeaturedPlacement.PARTNER_EVENTS_A_MONTH:
-            raise Denied('partner_limit', 'You’ve used all 4 Partner events this month. Pick Spotlight or Boost.', 409)
+            raise Denied('partner_limit', 'You’ve used all 4 included Pro events this month. Pick Spotlight or Boost.', 409)
     elif not acct.is_house and billing.configured() and not acct.stripe_payment_method:
         raise Denied('card_required', 'Add a card first. You’re only charged once the event is approved.', 402)
     placement.status, placement.submitted_at, placement.review_note = 'in_review', timezone.now(), ''
@@ -379,6 +379,10 @@ def approve(placement, reviewer):
     if placement.status != 'in_review':
         raise Denied('state', 'Only events in review can be approved.', 409)
     acct = placement.account
+    if acct.offboarded:
+        raise Denied('offboarded', f'{acct.name} was discontinued.', 409)
+    if not acct.verified:
+        raise Denied('unverified', f'Verify {acct.name} first. Its featured events can’t be approved until then.', 409)
     if acct.is_house:
         placement.payment = 'house'
     elif placement.package == 'partner' and acct.partner:
@@ -403,7 +407,14 @@ def approve(placement, reviewer):
     e.is_active = True
     e.host_label = f'Hosted by {acct.name}' + (' · Verified business' if acct.verified else '')
     e.save(update_fields=['is_active', 'host_label'])
-    log(acct, reviewer, f'approved {e.title} ({placement.spec["name"]})')
+    if placement.payment in ('charged', 'not_billed') and placement.price_cents:
+        BusinessInvoice.objects.create(
+            account=acct, placement=placement, amount_cents=placement.price_cents,
+            description=f'{placement.spec["name"]} · {e.title}',
+            status='paid' if placement.payment == 'charged' else 'not_billed',
+            stripe_id=placement.stripe_payment_intent or '')
+    log(acct, reviewer, f'approved {e.title}. It’s live in the app.' if placement.starts_at <= now
+        else f'approved {e.title}. It goes live {timezone.localtime(placement.starts_at):%b %-d}.', as_house=True)
     _email(acct, f'{e.title} is approved',
            f'Your featured event {e.title} is approved and goes live {placement.starts_at:%b %-d}.')
     return placement
@@ -415,6 +426,7 @@ def reject(placement, reviewer, note):
     placement.status, placement.review_note = 'rejected', (note or 'It doesn’t fit the Featured Events Policy.')[:300]
     placement.reviewed_at, placement.reviewed_by = timezone.now(), reviewer
     placement.save()
+    log(placement.account, reviewer, f'sent {placement.event.title} back for changes', as_house=True)
     _email(placement.account, f'{placement.event.title} needs changes',
            f'We couldn’t approve {placement.event.title}: {placement.review_note} You can edit it and send it again.')
 
@@ -480,7 +492,7 @@ def overview(a):
         used = partner_used(acct)
         renews = f' Renews {acct.plan_renews_at.astimezone(tz):%b} {acct.plan_renews_at.astimezone(tz).day}.' \
             if acct.plan_renews_at else ''
-        plan = {'name': 'Partner plan', 'status': 'Active' if acct.plan_status == 'active' else 'Payment failed',
+        plan = {'name': 'Partner Pro', 'status': 'Active' if acct.plan_status == 'active' else 'Payment failed',
                 'line': f'{used} of {FeaturedPlacement.PARTNER_EVENTS_A_MONTH} featured events used this month.{renews}',
                 'used': used, 'of': FeaturedPlacement.PARTNER_EVENTS_A_MONTH}
     return {'stats': stats, 'events': rows, 'weeks': weeks, 'plan': plan}
@@ -527,12 +539,12 @@ def results(a, placement):
     elif p.package == 'partner':
         per_event = p.price_cents / FeaturedPlacement.PARTNER_EVENTS_A_MONTH
         cost = f'${per_event / 100 / len(going):.2f}' if going else None
-        cost_note = f'About ${per_event / 100:.0f} per event on Partner'
+        cost_note = f'About ${per_event / 100:.0f} per event on Pro'
     else:
         cost = f'${p.price_cents / 100 / len(going):.2f}' if going else None
         cost_note = f'{p.spec["name"]} · ${p.price_cents / 100:.0f}'
     st = p.shown_status
-    runs = (f'Featured on {"the Partner plan" if p.package == "partner" else p.spec["name"]}, '
+    runs = (f'Featured on {"Partner Pro" if p.package == "partner" else p.spec["name"]}, '
             f'{timezone.localtime(p.starts_at, tz):%b %-d} to {timezone.localtime(p.ends_at, tz):%b %-d}'
             if p.starts_at else '')
     pct = lambda a_, b_: f'{round(100 * a_ / b_)}%' if b_ else '–'  # noqa: E731
@@ -585,8 +597,9 @@ def suggestion_card(s, tz):
     except (KeyError, ValueError, TypeError):
         when = ''
     route = Route.objects.filter(pk=p.get('route')).first() if p.get('route') else None
-    route_bit = f'{route.name} · {route.distance_m / 1609.344:.1f} mi' if route else 'No set route'
-    pace = community.PACE_LABELS.get(p.get('pace'), '') if hasattr(community, 'PACE_LABELS') else ''
+    mi = f'{route.distance_m / 1609.344:.1f}'.removesuffix('.0') if route else ''
+    route_bit = f'{route.name} · {mi} mi' if route else 'No set route'
+    pace = community.PACE_LABELS.get(p.get('pace'), p.get('pace') or '')
     u = s.member
     return {
         'id': s.id, 'status': s.status, 'title': p.get('title', ''),
@@ -697,7 +710,7 @@ def name_flags(club, tz):
 
 def decide_flag(a, fid, action):
     from apps.notifications.services import B, T, notify
-    a.need('approve_suggestions')
+    a.need('moderate')
     f = NameFlag.objects.filter(pk=fid, club=a.account.club).select_related('event', 'event__host', 'club').first()
     if f is None:
         raise Denied('not_found', 'Not found.', 404)

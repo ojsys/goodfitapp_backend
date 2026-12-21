@@ -1,13 +1,16 @@
 """Stripe for business packages (charged only after a featured event is
-approved) and the Partner plan (a monthly subscription).
+approved) and the partner plans (pricing set A: Starter $49, Pro $149 a month,
+one subscription per account).
 
 Off until STRIPE_SECRET_KEY is set: events are then approved without a
-charge ("Approved without billing") and the Partner plan is set in the admin.
+charge ("Approved without billing") and plans are set in the admin.
 
 Card on file: Checkout in setup mode saves a card for off-session charges.
-Approval charges it (PaymentIntent, off_session, confirm). Partner: Checkout
-in subscription mode with STRIPE_PRICE_PARTNER. Webhooks keep the account in
-step: checkout completed, subscription updated or deleted, invoice failed.
+Approval charges it (PaymentIntent, off_session, confirm). Starter starts once
+the business is verified and has a card (start_starter). Upgrading to Pro
+changes the subscription's price now, prorated; switching back to Starter
+changes it without proration, and Pro stays on locally to the period end.
+Webhooks keep the account in step.
 """
 
 import hashlib
@@ -67,17 +70,53 @@ def card_checkout(acct, return_url):
     return s['url']
 
 
-def partner_checkout(acct, return_url):
-    if not settings.STRIPE_PRICE_PARTNER:
-        raise StripeError('The Partner plan price isn’t set up yet.')
+def price_for(plan):
+    price = {'starter': settings.STRIPE_PRICE_STARTER, 'pro': settings.STRIPE_PRICE_PRO}.get(plan, '')
+    if not price:
+        raise StripeError(f'The {plan.title()} plan price isn’t set up yet.')
+    return price
+
+
+def plan_for(price):
+    return 'pro' if price and price == settings.STRIPE_PRICE_PRO else 'starter'
+
+
+def plan_checkout(acct, plan, return_url):
+    """No subscription yet: Checkout in subscription mode for this plan."""
     s = _call('POST', '/checkout/sessions', {
         'mode': 'subscription', 'customer': customer(acct),
-        'line_items[0][price]': settings.STRIPE_PRICE_PARTNER, 'line_items[0][quantity]': '1',
-        'success_url': f'{return_url}{"&" if "?" in return_url else "?"}partner=started', 'cancel_url': return_url,
-        'metadata[account]': str(acct.id), 'metadata[kind]': 'partner',
+        'line_items[0][price]': price_for(plan), 'line_items[0][quantity]': '1',
+        'success_url': f'{return_url}{"&" if "?" in return_url else "?"}plan={plan}', 'cancel_url': return_url,
+        'metadata[account]': str(acct.id), 'metadata[kind]': 'plan',
         'subscription_data[metadata][account]': str(acct.id),
     })
     return s['url']
+
+
+def start_starter(acct):
+    """Verified with a card on file and no subscription: start Starter."""
+    if not (configured() and acct.stripe_payment_method) or acct.stripe_subscription_id or acct.is_house:
+        return False
+    sub = _call('POST', '/subscriptions', {
+        'customer': customer(acct), 'items[0][price]': price_for('starter'),
+        'default_payment_method': acct.stripe_payment_method, 'metadata[account]': str(acct.id),
+    }, idempotency=f'starter-{acct.id}')
+    _apply_subscription(acct, sub)
+    return True
+
+
+def change_plan(acct, plan):
+    """Switch the subscription's price: to Pro now (prorated), to Starter from
+    the next period (no proration)."""
+    if not (configured() and acct.stripe_subscription_id):
+        return
+    sub = _call('GET', f'/subscriptions/{acct.stripe_subscription_id}')
+    item = ((sub.get('items') or {}).get('data') or [{}])[0].get('id')
+    _call('POST', f'/subscriptions/{acct.stripe_subscription_id}', {
+        'items[0][id]': item, 'items[0][price]': price_for(plan),
+        'proration_behavior': 'create_prorations' if plan == 'pro' else 'none',
+        'cancel_at_period_end': 'false',
+    })
 
 
 def manage_url(acct, return_url):
@@ -115,6 +154,21 @@ def charge(acct, cents, description, key):
 
 # --------------------------------------------------------------- webhooks
 
+def cancel_subscription(acct, now=False):
+    """Stop renewing at the period end, or end it right away (offboarding)."""
+    if not (configured() and acct.stripe_subscription_id):
+        return
+    if now:
+        _call('DELETE', f'/subscriptions/{acct.stripe_subscription_id}')
+    else:
+        _call('POST', f'/subscriptions/{acct.stripe_subscription_id}', {'cancel_at_period_end': 'true'})
+
+
+def resume_subscription(acct):
+    if configured() and acct.stripe_subscription_id:
+        _call('POST', f'/subscriptions/{acct.stripe_subscription_id}', {'cancel_at_period_end': 'false'})
+
+
 def verify(payload, header, tolerance=300):
     """Stripe-Signature: t=..., v1=... (HMAC-SHA256 of "t.payload")."""
     secret = settings.STRIPE_WEBHOOK_SECRET
@@ -144,15 +198,22 @@ def _acct(obj):
 def _apply_subscription(acct, sub):
     status = sub.get('status')
     acct.stripe_subscription_id = sub.get('id', '')
+    item = ((sub.get('items') or {}).get('data') or [{}])[0]
+    plan = plan_for((item.get('price') or {}).get('id', ''))
+    # Switched Pro -> Starter: the price is Starter already, Pro stays on to the period end.
+    if plan == 'starter' and acct.plan == 'pro' and acct.plan_cancels:
+        plan = 'pro'
     if status in ('active', 'trialing'):
-        acct.plan, acct.plan_status = 'partner', 'active'
+        acct.plan, acct.plan_status = plan, 'active'
     elif status in ('past_due', 'unpaid'):
-        acct.plan, acct.plan_status = 'partner', 'past_due'
+        acct.plan, acct.plan_status = plan, 'past_due'
     else:
-        acct.plan, acct.plan_status = 'none', 'canceled'
-    end = sub.get('current_period_end') or ((sub.get('items') or {}).get('data') or [{}])[0].get('current_period_end')
+        acct.plan, acct.plan_status = 'starter', 'canceled'
+    end = sub.get('current_period_end') or item.get('current_period_end')
     acct.plan_renews_at = datetime.fromtimestamp(end, tz=dt_tz.utc) if end else None
-    acct.save(update_fields=['plan', 'plan_status', 'plan_renews_at', 'stripe_subscription_id'])
+    if not acct.plan_cancels:
+        acct.plan_cancels = bool(sub.get('cancel_at_period_end'))
+    acct.save(update_fields=['plan', 'plan_status', 'plan_renews_at', 'stripe_subscription_id', 'plan_cancels'])
 
 
 def handle(event):
@@ -168,11 +229,20 @@ def handle(event):
                 acct.stripe_payment_method = pm
                 acct.save(update_fields=['stripe_payment_method'])
                 _call('POST', f'/customers/{customer(acct)}', {'invoice_settings[default_payment_method]': pm})
+                if acct.verified:
+                    start_starter(acct)  # Starter billing starts once verified
         elif obj.get('mode') == 'subscription' and obj.get('subscription'):
             _apply_subscription(acct, _call('GET', f'/subscriptions/{obj["subscription"]}'))
     elif kind in ('customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'):
         _apply_subscription(acct, obj)
-    elif kind == 'invoice.payment_failed' and acct.plan == 'partner':
+    elif kind == 'invoice.paid' and obj.get('subscription') and obj.get('amount_paid'):
+        from .models import BusinessInvoice
+        BusinessInvoice.objects.get_or_create(stripe_id=obj.get('id', ''), defaults={
+            'account': acct, 'description': f'{acct.get_plan_display()} plan · monthly',
+            'amount_cents': obj['amount_paid'],
+            'status': 'paid', 'receipt_url': obj.get('hosted_invoice_url') or '',
+            'created_at': datetime.fromtimestamp(obj.get('created') or time.time(), tz=dt_tz.utc)})
+    elif kind == 'invoice.payment_failed' and acct.plan in ('starter', 'pro'):
         acct.plan_status = 'past_due'
         acct.save(update_fields=['plan_status'])
 

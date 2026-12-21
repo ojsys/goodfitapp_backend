@@ -13,7 +13,7 @@ class MemberInline(admin.TabularInline):
 
 @admin.register(BusinessAccount)
 class BusinessAccountAdmin(admin.ModelAdmin):
-    """Verify businesses (within 1 business day). Set the Partner plan here
+    """Verify businesses (within 1 business day). Set Partner Starter/Pro here
     while Stripe is off."""
     list_display = ('name', 'category', 'status', 'is_house', 'plan', 'plan_status', 'club', 'created_at')
     list_filter = ('status', 'category', 'plan', 'is_house')

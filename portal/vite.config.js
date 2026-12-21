@@ -3,8 +3,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Two pages, one build, served by Django: the business portal (index.html,
-// business.getlovelly.cloud or /business/) and the staff dashboard
-// (staff.html, /staff/). Assets from /static/portal/.
+// src/main.tsx; business.getlovelly.cloud or /business/) and the staff
+// dashboard (staff.html, /staff/). Assets from /static/portal/.
 // `npm run dev` proxies the API to the local Django server.
 export default defineConfig(({ command }) => ({
   plugins: [react()],

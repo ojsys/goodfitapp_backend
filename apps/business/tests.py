@@ -157,7 +157,7 @@ class FeatureAndReviewTests(Base):
     def test_partner_package_needs_the_plan(self):
         r = self.draft(package='partner', submit=True)
         self.assertEqual(r.data['code'], 'partner_required')
-        self.lumen.plan, self.lumen.plan_status = 'partner', 'active'
+        self.lumen.plan, self.lumen.plan_status = 'pro', 'active'
         self.lumen.save()
         for _ in range(4):
             self.assertEqual(self.draft(package='partner', submit=True).status_code, 201)
@@ -172,7 +172,7 @@ class FeatureAndReviewTests(Base):
         with mock.patch('apps.business.billing._call', return_value={'id': 'pi_1', 'status': 'succeeded'}) as call:
             svc.approve(p, self.staff)
         self.assertEqual(call.call_args[0][1], '/payment_intents')
-        self.assertEqual(call.call_args[0][2]['amount'], '4900')
+        self.assertEqual(call.call_args[0][2]['amount'], '2900')  # Spotlight, pricing set A
         p.refresh_from_db()
         self.assertEqual((p.payment, p.stripe_payment_intent, p.status), ('charged', 'pi_1', 'approved'))
         # Declined: stays in review, never goes live.
@@ -220,7 +220,7 @@ class PlacementTests(Base):
         p.save()
         self.assertEqual(self.app(self.fan).get('/api/social/home/').data['featured']['id'], p.event_id)
         self.assertIsNone(self.app(self.fan).get('/api/social/community/').data['featured'])
-        self.lumen.plan, self.lumen.plan_status = 'partner', 'active'
+        self.lumen.plan, self.lumen.plan_status = 'pro', 'active'
         self.lumen.save()
         p.package = 'partner'
         p.save()
@@ -272,6 +272,9 @@ class ReportingTests(Base):
         EventRSVP.objects.create(event=e, user=self.fan, status='going')
         self.assertEqual(c.post(f'/api/events/{e.id}/check-in/', {}, format='json').status_code, 409)  # too early
         e.start_time = timezone.now() + dt.timedelta(minutes=30)
+        e.save()  # V2: opens at the start time, not before
+        self.assertEqual(c.post(f'/api/events/{e.id}/check-in/', {}, format='json').status_code, 409)
+        e.start_time, e.latitude, e.longitude = timezone.now() - dt.timedelta(minutes=5), None, None
         e.save()
         r = c.post(f'/api/events/{e.id}/check-in/', {'share_name': True}, format='json')
         self.assertEqual(r.status_code, 200, r.data)
@@ -354,7 +357,8 @@ class ClubTests(Base):
         self.assertEqual(ClubMembership.objects.get(club=self.club, user=self.jordan).role, 'member')
 
 
-@override_settings(STRIPE_WEBHOOK_SECRET='whsec_test', STRIPE_SECRET_KEY='sk_test_x')
+@override_settings(STRIPE_WEBHOOK_SECRET='whsec_test', STRIPE_SECRET_KEY='sk_test_x',
+                   STRIPE_PRICE_STARTER='price_starter', STRIPE_PRICE_PRO='price_pro')
 class StripeTests(Base):
     def post(self, event, secret='whsec_test'):
         payload = json.dumps(event).encode()
@@ -363,28 +367,48 @@ class StripeTests(Base):
         return APIClient().post(f'{B}stripe/webhook/', payload, content_type='application/json',
                                 HTTP_STRIPE_SIGNATURE=f't={t},v1={sig}')
 
-    def test_signature_and_partner_subscription(self):
+    def test_signature_and_plan_subscription(self):
         ev = {'type': 'customer.subscription.updated', 'data': {'object': {
             'id': 'sub_1', 'status': 'active', 'current_period_end': int(time.time()) + 86400 * 30,
+            'items': {'data': [{'id': 'si_1', 'price': {'id': 'price_pro'}}]},
             'metadata': {'account': str(self.lumen.id)}}}}
         self.assertEqual(self.post(ev, secret='wrong').status_code, 400)
         self.assertEqual(self.post(ev).status_code, 200)
         self.lumen.refresh_from_db()
-        self.assertTrue(self.lumen.partner)
+        self.assertEqual((self.lumen.plan, self.lumen.tier, self.lumen.partner), ('pro', 'Pro', True))
+        # Switched to Starter: the price changes now, Pro stays on to the period end.
+        self.lumen.plan_cancels = True
+        self.lumen.save()
+        ev['data']['object']['items']['data'][0]['price']['id'] = 'price_starter'
+        self.post(ev)
+        self.lumen.refresh_from_db()
+        self.assertEqual(self.lumen.tier, 'Pro')
+        self.lumen.plan_cancels = False
+        self.lumen.save()
+        self.post(ev)
+        self.lumen.refresh_from_db()
+        self.assertEqual((self.lumen.plan, self.lumen.tier), ('starter', 'Starter'))
         ev['type'], ev['data']['object']['status'] = 'customer.subscription.deleted', 'canceled'
         self.post(ev)
         self.lumen.refresh_from_db()
-        self.assertFalse(self.lumen.partner)
+        self.assertFalse(self.lumen.paying)
 
     def test_card_saved_from_checkout(self):
         ev = {'type': 'checkout.session.completed', 'data': {'object': {
             'mode': 'setup', 'setup_intent': 'seti_1', 'metadata': {'account': str(self.lumen.id)}}}}
         self.lumen.stripe_customer_id = 'cus_1'
         self.lumen.save()
-        with mock.patch('apps.business.billing._call', side_effect=[{'payment_method': 'pm_9'}, {}]):
+        sub = {'id': 'sub_9', 'status': 'active', 'current_period_end': int(time.time()) + 86400 * 30,
+               'items': {'data': [{'id': 'si_9', 'price': {'id': 'price_starter'}}]}}
+        with mock.patch('apps.business.billing._call', side_effect=[{'payment_method': 'pm_9'}, {}, sub]) as call:
             self.assertEqual(self.post(ev).status_code, 200)
         self.lumen.refresh_from_db()
         self.assertEqual(self.lumen.stripe_payment_method, 'pm_9')
+        # Verified with a card: Starter billing starts (pricing set A).
+        self.assertEqual(call.call_args_list[2][0][1], '/subscriptions')
+        self.assertEqual(call.call_args_list[2][0][2]['items[0][price]'], 'price_starter')
+        self.assertEqual((self.lumen.plan, self.lumen.plan_status, self.lumen.stripe_subscription_id),
+                         ('starter', 'active', 'sub_9'))
 
 
 class PortalServingTests(TestCase):
@@ -398,3 +422,43 @@ class PortalServingTests(TestCase):
         self.assertEqual(self.client.get('/featured-events-policy/').status_code, 200)
         self.assertContains(self.client.get('/community-guidelines/'), 'Show up. Look out. Keep it kind.')
         self.assertContains(self.client.get('/download/'), 'Android')
+
+
+class LaunchDaysTests(TestCase):
+    """Sample partner events never land on June 19-20 (Shari's launch moment)."""
+
+    def test_moves_off_june_19_and_20(self):
+        import datetime as dt
+
+        from apps.business.launch import clear_of_launch
+        tz = dt.timezone.utc
+        self.assertEqual(clear_of_launch(dt.datetime(2027, 6, 19, 9, tzinfo=tz)), dt.datetime(2027, 6, 21, 9, tzinfo=tz))
+        self.assertEqual(clear_of_launch(dt.datetime(2027, 6, 20, 9, tzinfo=tz)), dt.datetime(2027, 6, 21, 9, tzinfo=tz))
+        self.assertEqual(clear_of_launch(dt.datetime(2027, 6, 18, 9, tzinfo=tz)), dt.datetime(2027, 6, 18, 9, tzinfo=tz))
+
+
+class HandoffTests(TestCase):
+    """V2 business mode switch: the app hands its sign-in to the portal once."""
+
+    def test_mine_and_one_time_handoff(self):
+        from django.test import Client
+        from rest_framework.test import APIClient
+        from rest_framework_simplejwt.tokens import RefreshToken
+        from apps.social.tests import member
+        u = member('owner@example.com', 'Lia Owner')
+        acct = BusinessAccount.objects.create(name='Lumen Yoga Studio', tile_initials='L', tile_color='#15201A')
+        BusinessMember.objects.create(account=acct, user=u, role='owner')
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f'Bearer {RefreshToken.for_user(u).access_token}')
+        mine = c.get('/api/business/mine/').data['accounts']
+        self.assertEqual([(a['name'], a['initials'], a['role']) for a in mine], [('Lumen Yoga Studio', 'L', 'Owner')])
+        url = c.post('/api/business/handoff/', {'next': 'https://evil.example/'}, format='json').data['url']
+        path = url.split('testserver', 1)[1]
+        browser = Client()
+        r = browser.get(path)
+        self.assertEqual((r.status_code, r['Location']), (302, '/business'))
+        self.assertEqual(int(browser.session['_auth_user_id']), u.id)
+        # Single use.
+        other = Client()
+        other.get(path)
+        self.assertNotIn('_auth_user_id', other.session)

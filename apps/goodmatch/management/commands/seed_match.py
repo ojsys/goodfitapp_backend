@@ -112,7 +112,7 @@ class Command(BaseCommand):
         sat = today + dt.timedelta(days=(5 - today.weekday()) % 7 or 7)
         for title, day, hh, mm, kind, place, lat, lng in [
             ('Sunset Yoga in the Park', thu, 17, 30, 'yoga', 'Flow Studio', 40.6800, -73.9770),
-            ('Halloween Glow Walk', sat, 18, 0, 'walk', 'Prospect Park', 40.6602, -73.9690),
+            ('Summer Kickoff Walk', sat, 18, 0, 'walk', 'Prospect Park', 40.6602, -73.9690),
         ]:
             start = dt.datetime.combine(day, dt.time(hh, mm), tzinfo=NY)
             Event.objects.update_or_create(title=title, defaults=dict(

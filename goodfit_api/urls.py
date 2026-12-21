@@ -10,6 +10,7 @@ from django.conf.urls.static import static
 from django.views.generic import RedirectView, TemplateView
 
 from apps.business import downloads, policies
+from apps.business import handoff as business_handoff
 from apps.business.portal import index as portal_index
 from apps.staff.page import index as staff_index
 from rest_framework import permissions
@@ -31,6 +32,7 @@ schema_view = get_schema_view(
 urlpatterns = [
     # Landing Page
     path('', TemplateView.as_view(template_name='landing.html'), name='landing'),
+    path('business/handoff/<str:token>', business_handoff.redeem, name='business-handoff'),
     re_path(r'^business(?:/.*)?$', portal_index, name='business-portal'),
     re_path(r'^staff(?:/.*)?$', staff_index, name='staff-dashboard'),
     path('community-guidelines/', policies.guidelines, name='community-guidelines'),

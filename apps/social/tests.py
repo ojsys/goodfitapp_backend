@@ -13,7 +13,7 @@ from apps.activities.models import Activity
 from apps.events.models import Event, EventRSVP
 from apps.users.age_gate import encrypt_birthday
 
-from .models import Club, ClubMembership, Comment, Follow, Post, PrivacyZone, Prop
+from .models import Club, ClubMembership, Comment, Follow, Post, PrivacyZone, Prop, Wave
 from .privacy import public_track, visible_range
 
 User = get_user_model()
@@ -283,3 +283,32 @@ class HomeTests(Base):
         h2 = self.client_for(self.me).get('/api/social/home/').data['week']
         self.assertEqual(h2['activities'], h['activities'] + 1)
         self.assertEqual(h2['days'][h2['today']], h['days'][h['today']] + 1000)
+
+
+class HelloTests(Base):
+    """V2: hellos match intent. Fist bump for someone here for fitness, wave
+    otherwise; the server decides and the notification says which."""
+
+    def test_fist_bump_for_fitness_wave_otherwise(self):
+        self.friend.intents = ['fitness', 'community']
+        self.friend.save(update_fields=['intents'])
+        self.stranger.intents = ['community']
+        self.stranger.save(update_fields=['intents'])
+        c = self.client_for(self.me)
+        r = c.post(f'/api/social/people/{self.friend.id}/wave/')
+        self.assertEqual(r.data, {'waved': True, 'hello': 'fist_bump'})
+        r = c.post(f'/api/social/people/{self.stranger.id}/wave/')
+        self.assertEqual(r.data['hello'], 'wave')
+        self.assertEqual(Wave.objects.get(recipient=self.friend).kind, 'fist_bump')
+        self.assertEqual(Wave.objects.get(recipient=self.stranger).kind, 'wave')
+        # Profiles carry the hello to show.
+        r = c.get(f'/api/social/people/{self.friend.id}/')
+        self.assertEqual(r.data['person']['hello'], 'fist_bump')
+
+    def test_fist_bump_notification(self):
+        from apps.notifications.models import Notification
+        self.friend.intents = ['fitness']
+        self.friend.save(update_fields=['intents'])
+        self.client_for(self.me).post(f'/api/social/people/{self.friend.id}/wave/')
+        self.assertEqual(Notification.objects.get(recipient=self.friend, kind='wave').text,
+                         'Shari sent you a fist bump. Bump back?')

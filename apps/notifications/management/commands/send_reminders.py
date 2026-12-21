@@ -2,7 +2,7 @@
 
     python manage.py send_reminders
 
-"Halloween Glow Walk is Saturday at 6:00 PM. 31 people are going."
+"Summer Kickoff Walk is Saturday at 6:00 PM. 31 people are going."
 Each member gets one reminder per ride, however often this runs.
 """
 

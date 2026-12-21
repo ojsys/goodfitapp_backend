@@ -41,6 +41,8 @@ urlpatterns = [
     path('profile/', ProfileView.as_view(), name='profile'),
     # Phase 6: You, Edit profile, Settings.
     path('me/', account_views.MeView.as_view(), name='me'),
+    path('phone/', account_views.PhoneView.as_view(), name='phone'),
+    path('phone/verify/', account_views.PhoneVerifyView.as_view(), name='phone-verify'),
     path('settings/', account_views.SettingsView.as_view(), name='settings'),
     path('email/', account_views.EmailView.as_view(), name='email'),
     path('password/', account_views.PasswordView.as_view(), name='password'),

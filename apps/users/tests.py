@@ -155,9 +155,15 @@ class MembershipGateTests(ApiTestCase):
         self.assertTrue(u.match_opted_in)
         self.assertEqual(self.c.get('/api/auth/stats/').status_code, 200)
 
-    def test_interests_limited_to_three(self):
-        r = self.c.patch('/api/auth/onboarding/', {'interests': ['yoga', 'hiit', 'hiking', 'running']},
-                         format='json')
+    def test_interests_up_to_five_from_v2_list(self):
+        picks = ['pickleball', 'athome', 'tennis', 'dance', 'yoga']
+        r = self.c.patch('/api/auth/onboarding/', {'interests': picks}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(User.objects.get().interests, picks)
+
+    def test_interests_limited_to_five(self):
+        r = self.c.patch('/api/auth/onboarding/',
+                         {'interests': ['yoga', 'hiit', 'hiking', 'running', 'skating', 'swimming']}, format='json')
         self.assertEqual(r.status_code, 400)
 
     def test_unknown_interest_rejected(self):
@@ -284,3 +290,27 @@ class PasswordResetTests(ApiTestCase):
         path = link.split('localhost:8000')[-1]
         r = self.c.get(path, follow=True)
         self.assertContains(r, 'Set a new password')
+
+
+class TopActivityTests(TestCase):
+    """Record starts on the member's top activity (Shari, 12/18)."""
+
+    def test_most_recorded_then_interest_then_ride(self):
+        import datetime as dt
+
+        from django.utils import timezone
+
+        from apps.activities.models import Activity
+        from apps.users.interests import top_activity
+        u = User.objects.create_user(email='top@example.com', password='x' * 12)
+        self.assertEqual(top_activity(u), 'ride')
+        u.interests = ['tennis', 'yoga', 'running']
+        self.assertEqual(top_activity(u), 'yoga')  # tennis has no Record activity
+        now = timezone.now()
+        for kind, n in [('run', 3), ('walk', 1)]:
+            for i in range(n):
+                Activity.objects.create(user=u, type=kind, title='x', start_time=now - dt.timedelta(days=i + 1),
+                                        duration=30, moving_time=1800, distance=5000)
+        Activity.objects.create(user=u, type='walk', title='old', start_time=now - dt.timedelta(days=200),
+                                duration=30, moving_time=1800, distance=5000)
+        self.assertEqual(top_activity(u), 'run')

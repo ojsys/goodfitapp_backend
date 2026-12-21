@@ -4,6 +4,7 @@ Serializers for User models
 
 from rest_framework import serializers
 from django.contrib.auth import get_user_model, authenticate
+from .interests import top_activity
 from .models import UserGoals, UserStats, UserPreferences
 
 User = get_user_model()
@@ -43,6 +44,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
     """Serializer for User Profile (Full details)"""
 
     photo_url = serializers.SerializerMethodField()
+    top_activity = serializers.SerializerMethodField()
     # The member's own birthday, read-only (support changes it). Only ever
     # sent to the member themselves.
     birthday = serializers.SerializerMethodField()
@@ -69,12 +71,17 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'birthday', 'age', 'neighborhood', 'headline', 'intents', 'interests',
             'units', 'plan', 'guidelines_version', 'guidelines_agreed_at',
             'next_step', 'is_member', 'match_opted_in', 'signin_provider',
-            'goals', 'stats', 'preferences', 'created_at', 'updated_at'
+            'goals', 'stats', 'preferences', 'created_at', 'updated_at', 'top_activity',
+            'health_source', 'health_import', 'health_synced_at',
         ]
         read_only_fields = [
             'id', 'email', 'created_at', 'updated_at', 'last_seen', 'avatar',
             'intents', 'interests', 'plan', 'guidelines_version', 'guidelines_agreed_at',
+            'health_source', 'health_import', 'health_synced_at',
         ]
+
+    def get_top_activity(self, obj):
+        return top_activity(obj)
 
     def get_photo_url(self, obj):
         return obj.photo_url(self.context.get('request'))

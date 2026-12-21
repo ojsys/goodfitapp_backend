@@ -14,6 +14,7 @@ from apps.activities.models import Activity
 from apps.events.models import Event, EventRSVP
 from apps.safety.visibility import blocked_ids, not_interested_ids
 from apps.users.age_gate import safe_zone
+from apps.events.showed_up import today_card
 
 from .feed import person
 from .home import INTEREST_LABELS, event_card
@@ -199,7 +200,8 @@ def weekend_events(user, request=None):
 def hub(user, request=None):
     from apps.chats import services as chat_svc
     clubs = [club_summary(m.club, user, request)
-             for m in ClubMembership.objects.filter(user=user).select_related('club').order_by('joined_at')]
+             for m in ClubMembership.objects.filter(user=user, club__hidden=False).select_related('club')
+             .order_by('joined_at')]
     rows = [chat_svc.inbox_row(c, user, request) for c in chat_svc.chats_for(user)]
     # Match chats stay inside A Good Match.
     rows = sorted([r for r in rows if not r['closed'] and r['kind'] != 'match'], key=lambda r: r['at'],
@@ -292,6 +294,8 @@ def browse(user, day=None, kind=None, request=None):
                   'label': ('Today · ' if d == today else '') + d.strftime('%A, %b %-d')} for d in days],
         'date': day.isoformat(),
         'featured': top,
+        # "I showed up": your event today (events/showed_up.py).
+        'today': today_card(user, request),
         'items': [browse_card(e, user, request) for e in items],
         'plans': [{'id': e.id, 'title': e.title, 'activity_type': e.activity_type,
                    'when': e.start_time.astimezone(tz).strftime('%a %-d · %-I:%M %p'),

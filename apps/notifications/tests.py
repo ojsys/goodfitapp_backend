@@ -125,7 +125,7 @@ class NotificationTests(Base):
         self.assertEqual(send.call_args[0][2], 'Alex started following you.')
 
     def test_day_before_reminder_once(self):
-        e = event(self.friend, title='Halloween Glow Walk', start_time=timezone.now() + dt.timedelta(hours=24))
+        e = event(self.friend, title='Summer Kickoff Walk', start_time=timezone.now() + dt.timedelta(hours=24))
         for u in (self.me, self.friend, self.stranger):
             EventRSVP.objects.create(event=e, user=u, status='going')
         call_command('send_reminders', stdout=StringIO())

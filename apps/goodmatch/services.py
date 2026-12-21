@@ -272,7 +272,8 @@ def match_payload(m, viewer, request=None):
         'neighborhood': other.neighborhood,
         'matched': _matched_label(m, viewer),
         'chat_id': m.chat_id,
-        'steps': {'matched': True, 'said_hi': said_hi or bool(m.suggested_event_id),
+        'high_fived': m.flag(viewer, 'high_five'),
+        'steps': {'matched': True, 'said_hi': said_hi or m.flag(viewer, 'high_five') or bool(m.suggested_event_id),
                   'planned': bool(m.suggested_event_id), 'met': m.flag(viewer, 'met')},
         'idea': idea,
         'suggested': bool(m.suggested_event_id),
@@ -436,6 +437,15 @@ def unsuggest(user, m):
             .update(removed_at=timezone.now(), removed_by=user)
     m.suggested_event = m.suggested_by = None
     m.save(update_fields=['suggested_event', 'suggested_by'])
+    return m
+
+
+def high_five(user, m, on=True):
+    """V2: A Good Match's hello. The other person hears about it once."""
+    was = m.flag(user, 'high_five')
+    m.save(update_fields=[m.set_flag(user, 'high_five', bool(on))])
+    if on and not was:
+        _notify(m.other(user), user, [[_first(user), True], [' sent you a high five.', False]])
     return m
 
 

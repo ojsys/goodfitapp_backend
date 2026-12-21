@@ -97,6 +97,18 @@ class SuggestView(_MatchAction):
         return Response(svc.state(request.user, request))
 
 
+class HighFiveView(_MatchAction):
+    def run(self, request, m):
+        svc.high_five(request.user, m, True)
+
+    def delete(self, request, pk):
+        try:
+            svc.high_five(request.user, svc.get_match(request.user, pk), False)
+        except svc.NotAllowed as e:
+            return _bad(e)
+        return Response(svc.state(request.user, request))
+
+
 class MetView(_MatchAction):
     def run(self, request, m):
         svc.met_up(request.user, m)

@@ -166,6 +166,21 @@ class MatchTests(Base):
         hub = self.c(self.shari).get('/api/social/community/').data
         self.assertNotIn(m.chat_id, [x['id'] for x in hub['messages']])
 
+    def test_high_five(self):
+        """V2: A Good Match's hello. Completes "High five", tells them once."""
+        m = self.lock()
+        self.assertFalse(self.state(self.shari)['match']['high_fived'])
+        r = self.c(self.shari).post(f'/api/match/{m.id}/high-five/')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.data['match']['high_fived'])
+        self.assertTrue(r.data['match']['steps']['said_hi'])
+        self.c(self.shari).post(f'/api/match/{m.id}/high-five/')
+        texts = [n.text for n in Notification.objects.filter(recipient=self.theo, kind='match')]
+        self.assertEqual(texts.count('Shari sent you a high five.'), 1)
+        self.assertFalse(self.state(self.theo)['match']['high_fived'])
+        r = self.c(self.shari).delete(f'/api/match/{m.id}/high-five/')
+        self.assertFalse(r.data['match']['high_fived'])
+
     def test_suggest_meetup_met_keep_and_open_up(self):
         e = Event.objects.create(title='Sunset Yoga in the Park', host=self.plain, activity_type='yoga',
                                  start_time=timezone.now() + dt.timedelta(days=3), location_name='Flow Studio')
